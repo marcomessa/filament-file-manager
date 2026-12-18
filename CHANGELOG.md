@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.6.5 - 2026-12-18
+
+### Fixed
+- Uploads no longer fail when Livewire stores temporary files on a non-local disk such as S3 (`LIVEWIRE_TEMPORARY_FILE_UPLOAD_DISK=s3`). `FileManagerService::upload()` used to read the temporary file from a local path that does not exist in that setup. When the destination is the temporary disk itself the file is now moved by the storage backend (on S3 it never passes through PHP); otherwise it is streamed from the temporary disk to the destination. Uploads from a local temporary disk are unchanged
+- The "upload failed" message no longer quotes PHP's `upload_max_filesize` / `post_max_size` when Livewire uploads straight to S3, where those limits do not apply
+
+### Added
+- README section on uploading large files behind Cloudflare or on Vapor
+
 ## v1.1.3 - 2026-03-11
 
 ### Added

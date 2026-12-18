@@ -8,12 +8,18 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\DirectoryAttributes;
 use League\Flysystem\FileAttributes;
+use League\Flysystem\FilesystemException;
+use League\Flysystem\Local\LocalFilesystemAdapter;
+use League\Flysystem\Visibility;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use MmesDesign\FilamentFileManager\DTOs\DirectoryListing;
 use MmesDesign\FilamentFileManager\DTOs\FileItem;
 use MmesDesign\FilamentFileManager\DTOs\FolderItem;
 use MmesDesign\FilamentFileManager\Enums\SortDirection;
 use MmesDesign\FilamentFileManager\Enums\SortField;
 use MmesDesign\FilamentFileManager\Support\PathSanitizer;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class FileManagerService
 {
@@ -132,6 +138,8 @@ class FileManagerService
      * Upload a file to the given disk and directory.
      *
      * @throws \InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws FilesystemException
      */
     public function upload(string $disk, string $directory, UploadedFile $file, ?string $filename = null): string
     {
@@ -142,8 +150,71 @@ class FileManagerService
             throw new \InvalidArgumentException(__('filament-file-manager::file-manager.messages.file_type_not_allowed', ['name' => $name]));
         }
 
-        $path = $this->disk($disk)->putFileAs($directory, $file, $name);
+        $path = $file instanceof TemporaryUploadedFile && $this->temporaryUploadsAreRemote()
+            ? $this->storeRemoteTemporaryUpload($disk, $directory, $file, $name)
+            : $this->disk($disk)->putFileAs($directory, $file, $name);
+
         $this->invalidateCache($disk, $directory);
+
+        return $path;
+    }
+
+    /**
+     * Whether Livewire keeps temporary uploads on a non-local disk (e.g. S3 direct uploads).
+     * There, TemporaryUploadedFile::getRealPath() is an object key rather than a readable
+     * local path, so the file cannot be stored with putFileAs().
+     */
+    protected function temporaryUploadsAreRemote(): bool
+    {
+        $storage = FileUploadConfiguration::storage();
+
+        return ! ($storage instanceof FilesystemAdapter && $storage->getAdapter() instanceof LocalFilesystemAdapter);
+    }
+
+    /**
+     * Store a temporary upload that lives on a non-local disk.
+     *
+     * When the destination is the temporary disk itself, the file is moved by the storage
+     * backend (on S3: CopyObject + DeleteObject) and never travels through PHP. A plain move
+     * would keep the temporary object's private visibility, so the disk's own default is
+     * passed explicitly, exactly as a regular write applies it. Otherwise the file is
+     * streamed from the temporary disk to the destination.
+     *
+     * @throws \RuntimeException
+     * @throws FilesystemException
+     */
+    protected function storeRemoteTemporaryUpload(string $disk, string $directory, TemporaryUploadedFile $file, string $name): string
+    {
+        $storage = $this->disk($disk);
+        $path = trim($directory.'/'.$name, '/');
+
+        if ($disk === FileUploadConfiguration::disk()) {
+            $storage->getDriver()->move(
+                FileUploadConfiguration::path($file->getFilename(), false),
+                $path,
+                ['visibility' => $storage->getConfig()['visibility'] ?? Visibility::PRIVATE],
+            );
+
+            return $path;
+        }
+
+        $stream = $file->readStream();
+
+        if (! is_resource($stream)) {
+            throw new \RuntimeException("Unable to read the temporary upload [{$file->getFilename()}] from the [".FileUploadConfiguration::disk().'] disk.');
+        }
+
+        try {
+            $stored = $storage->put($path, $stream);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+
+        if (! $stored) {
+            throw new \RuntimeException("Unable to store the uploaded file at [{$path}] on the [{$disk}] disk.");
+        }
 
         return $path;
     }
@@ -238,7 +309,7 @@ class FileManagerService
         return $count;
     }
 
-    public function download(string $disk, string $path): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function download(string $disk, string $path): StreamedResponse
     {
         $path = $this->pathSanitizer->sanitize($path);
 

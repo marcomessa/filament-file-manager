@@ -7,6 +7,7 @@ use Filament\Forms;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Number;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use MmesDesign\FilamentFileManager\FileManagerPlugin;
@@ -90,10 +91,17 @@ trait HandlesUpload
     /**
      * Get the effective upload limit in KB, considering the plugin config
      * and PHP's upload_max_filesize / post_max_size directives.
+     *
+     * PHP's limits are ignored when Livewire uploads straight to S3, because
+     * the file never passes through the server.
      */
     private function getEffectiveUploadLimit(): int
     {
         $pluginMax = (int) config('filament-file-manager.max_upload_size', 51200);
+
+        if (FileUploadConfiguration::isUsingS3()) {
+            return $pluginMax;
+        }
 
         $phpUploadMax = $this->phpIniToKb(ini_get('upload_max_filesize') ?: '2M');
         $phpPostMax = $this->phpIniToKb(ini_get('post_max_size') ?: '8M');
