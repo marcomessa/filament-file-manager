@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\Encoders\FileExtensionEncoder;
 use Intervention\Image\ImageManager;
+use Intervention\Image\Interfaces\ImageInterface;
 use MmesDesign\FilamentFileManager\DTOs\FileItem;
 
 class ThumbnailService
@@ -92,10 +94,10 @@ class ThumbnailService
             $height = (int) config('filament-file-manager.thumbnails.height', 200);
             $quality = (int) config('filament-file-manager.thumbnails.quality', 80);
 
-            $image = $this->imageManager->read($contents);
+            $image = $this->decode($contents);
             $image->coverDown($width, $height);
 
-            $encoded = $image->encodeByExtension($extension, quality: $quality);
+            $encoded = $image->encode(new FileExtensionEncoder($extension, quality: $quality));
 
             $thumbnailPath = $this->thumbnailPath($path);
             $visibility = config("filesystems.disks.{$disk}.visibility");
@@ -110,6 +112,18 @@ class ThumbnailService
 
             return false;
         }
+    }
+
+    /**
+     * Decode binary image data. Intervention Image 4 replaced read() with the decode methods.
+     */
+    protected function decode(string $contents): ImageInterface
+    {
+        if (method_exists($this->imageManager, 'decodeBinary')) {
+            return $this->imageManager->decodeBinary($contents);
+        }
+
+        return $this->imageManager->read($contents);
     }
 
     /**
