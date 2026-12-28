@@ -46,6 +46,25 @@ class ThumbnailServiceTest extends TestCase
         Storage::disk('public')->assertExists('.thumbnails/photo.png');
     }
 
+    public function test_generate_keeps_the_original_format(): void
+    {
+        $formats = [
+            'jpg' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+        ];
+
+        foreach ($formats as $extension => $mimeType) {
+            Storage::disk('public')->put("photo.{$extension}", $this->createTestImage(400, 300, $extension));
+
+            $this->assertTrue($this->service->generate('public', "photo.{$extension}"), $extension);
+
+            $thumbnail = getimagesizefromstring(Storage::disk('public')->get(".thumbnails/photo.{$extension}"));
+            $this->assertSame([200, 200, $mimeType], [$thumbnail[0], $thumbnail[1], $thumbnail['mime']]);
+        }
+    }
+
     public function test_generate_returns_false_for_nonexistent_file(): void
     {
         $result = $this->service->generate('public', 'nonexistent.jpg');
